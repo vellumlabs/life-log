@@ -1,7 +1,7 @@
 // Life Log — static PWA. Captures text / voice / images, asks Claude (BYOK, direct from the browser)
 // for an entry in the repo's format (ai-diary or LLM Wiki Kit life log, see format.js), and commits it to the user's GitHub repo (Contents API).
 import { systemPrompt, outputSchema } from './prompt.js';
-import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, money } from './format.js';
+import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, fulfillValue, money } from './format.js';
 import { joinSegments, rebase } from './voice.js';
 import { pickLang, tr, locale } from './i18n.js';
 import { fileDate, suggestDate } from './exif.js';
@@ -290,15 +290,15 @@ $('#btn-compose').addEventListener('click', async () => {
     images.forEach((im, i) => { userBlocks.push({ type: 'text', text: kit ? `Image ${i + 1} (placeholder {{IMG${i + 1}}}):` : `画像 ${i + 1}（プレースホルダ {{IMG${i + 1}}}）:` }); userBlocks.push({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.b64 } }); });
     userBlocks.push({ type: 'text', text: kit
       ? `Date: ${date} (${dow})\nFulfillment: ${fulfill === null ? 'not given' : fulfill}\n\nThe owner's account of the day:\n${text || '(no text; record from the images)'}${earlier.length ? `\n\nEntries already committed for this day (immutable; write only what is new):\n${earlier.join('\n\n---\n\n')}` : ''}`
-      : `日付: ${date} (${dow})\n充実度: ${fulfill === null ? '記録しない' : fulfill}\n\n今日あったこと:\n${text || '（文章なし。画像から記録する）'}${existing ? `\n\n同日の既存ファイル（統合して書き直す）:\n${existing.text}` : ''}` });
+      : `日付: ${date} (${dow})\n充実度: ${fulfillValue(fulfill, existing?.text)}\n\n今日あったこと:\n${text || '（文章なし。画像から記録する）'}${existing ? `\n\n同日の既存ファイル（統合して書き直す）:\n${existing.text}` : ''}` });
     st.textContent = t('composing', { model: S.model });
     const meta = await callClaude({ system: systemPrompt({ known, extraRules: S.rules, format: S.format, spendCats: S.spendCats }), userBlocks });
     // resolve image placeholders to paths
-    const imageFiles = [];
+    const imageFiles = []; const taken = linkedImages(existing?.text);
     let md = meta.markdown;
     images.forEach((im, i) => {
       const info = (meta.images || []).find((x) => x.index === i + 1) || { kind: 'photo' };
-      const f = imageFile(S.format, date, info, i, entryNo(path));
+      const f = freeImageFile(S.format, date, info, i, entryNo(path), taken);
       imageFiles.push({ path: f.path, b64: im.b64 });
       md = md.split(`{{IMG${i + 1}}}`).join(f.rel);
     });

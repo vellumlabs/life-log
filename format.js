@@ -67,4 +67,22 @@ export function imageFile(f, date, info, i, entry = 1) {
   return { path: `diary/${y}/images/${name}`, rel: `images/${name}` };
 }
 
+// ai-diary merges a second input into the day's file, so its images must not reuse a name the file already links
+// (a second receipt from the same shop would otherwise overwrite the morning's on commit). taken = names already in use
+// (from the existing file's links, plus earlier picks in this batch); the next free -2, -3 … is used.
+export const linkedImages = (text) => new Set([...String(text || '').matchAll(/\(images\/([^)\s]+)\)/g)].map((m) => m[1]));
+export function freeImageFile(f, date, info, i, entry = 1, taken = new Set()) {
+  const base = imageFile(f, date, info, i, entry); let out = base;
+  for (let k = 2; taken.has(out.path.split('/').pop()); k++) out = { path: base.path.replace(/\.jpg$/, `-${k}.jpg`), rel: base.rel.replace(/\.jpg$/, `-${k}.jpg`) };
+  taken.add(out.path.split('/').pop()); return out;
+}
+
+// ai-diary merge: the 充実度 value sent with a same-day input. When the owner skips it this time but the day's file
+// already has one, send that value (Sonnet/Haiku dropped the existing 充実度 line on "記録しない" 6/6 runs, 2026-11-16).
+export function fulfillValue(fulfill, existingText) {
+  if (fulfill !== null && fulfill !== undefined) return String(fulfill);
+  const m = String(existingText || '').match(/^充実度: (\d{1,3})\/100\s*$/m);
+  return m ? `${m[1]}（同日の既存ファイルの値。今回は付けていないので残す）` : '記録しない';
+}
+
 export const money = (f, v) => (f === 'kit' ? `$${Number(v).toFixed(2)}` : `${Math.round(v).toLocaleString('ja-JP')}円`);
