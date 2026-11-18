@@ -85,4 +85,19 @@ export function fulfillValue(fulfill, existingText) {
   return m ? `${m[1]}（同日の既存ファイルの値。今回は付けていないので残す）` : '記録しない';
 }
 
+// The day's fulfillment already written: ai-diary's file (充実度: NN/100) or the last Kit entry with Fulfillment: NN/100.
+export function dayFulfill(texts) {
+  let v = null;
+  for (const t of [].concat(texts || [])) { const m = String(t || '').match(/^(?:充実度|Fulfillment): (\d{1,3})\/100\s*$/m); if (m) v = Number(m[1]); }
+  return v;
+}
+// What to send for this input. The slider starts at 70, so an untouched slider is not the owner's number when the day
+// already has one (a second input would overwrite 60 with 70, or add a second 70 to the Kit month average): send null
+// and report the kept value. Touched or no earlier value: the slider (or null when skipped), as before.
+export function pickFulfill({ value, skip, touched, earlier }) {
+  if (skip) return { fulfill: null, kept: null };
+  if (!touched && earlier !== null && earlier !== undefined) return { fulfill: null, kept: earlier };
+  return { fulfill: Number(value), kept: null };
+}
+
 export const money = (f, v) => (f === 'kit' ? `$${Number(v).toFixed(2)}` : `${Math.round(v).toLocaleString('ja-JP')}円`);

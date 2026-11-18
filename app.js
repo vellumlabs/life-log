@@ -1,7 +1,7 @@
 // Life Log — static PWA. Captures text / voice / images, asks Claude (BYOK, direct from the browser)
 // for an entry in the repo's format (ai-diary or LLM Wiki Kit life log, see format.js), and commits it to the user's GitHub repo (Contents API).
 import { systemPrompt, outputSchema } from './prompt.js';
-import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, fulfillValue, money } from './format.js';
+import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
 import { joinSegments, rebase } from './voice.js';
 import { pickLang, tr, locale } from './i18n.js';
 import { fileDate, suggestDate } from './exif.js';
@@ -45,10 +45,11 @@ const idb = (mode, fn) => new Promise((res, rej) => {
   o.onsuccess = () => { const tx = o.result.transaction('kv', mode); const r = fn(tx.objectStore('kv')); tx.oncomplete = () => res(r?.result); tx.onerror = () => rej(tx.error); };
 });
 let persistTimer = 0;
+let fulfillTouched = false; // see pickFulfill (format.js)
 function persist(delay) {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    const d = { date: $('#date').value, text: $('#text').value, fulfill: $('#fulfill').value, skip: $('#fulfill-skip').checked, images, review: draft && { ...draft, markdown: $('#view-review').classList.contains('hidden') ? draft.markdown : $('#review-md').value }, wait: waiting, at: Date.now() };
+    const d = { date: $('#date').value, text: $('#text').value, fulfill: $('#fulfill').value, skip: $('#fulfill-skip').checked, touched: fulfillTouched, images, review: draft && { ...draft, markdown: $('#view-review').classList.contains('hidden') ? draft.markdown : $('#review-md').value }, wait: waiting, at: Date.now() };
     const empty = !d.text.trim() && !images.length && !draft;
     idb('readwrite', (st) => (empty ? st.delete('draft') : st.put(d, 'draft'))).catch(() => {});
     $('#btn-discard').classList.toggle('hidden', empty);
@@ -57,7 +58,7 @@ function persist(delay) {
 async function restore() {
   let d; try { d = await idb('readonly', (st) => st.get('draft')); } catch { return; }
   if (!d) return;
-  $('#date').value = d.date || todayKey(); $('#text').value = d.text || ''; $('#fulfill').value = d.fulfill ?? 70; $('#fulfill-skip').checked = !!d.skip; fulfillUI();
+  $('#date').value = d.date || todayKey(); $('#text').value = d.text || ''; $('#fulfill').value = d.fulfill ?? 70; $('#fulfill-skip').checked = !!d.skip; fulfillTouched = d.touched ?? (!!d.skip || (d.fulfill ?? 70) != 70); fulfillUI();
   images = d.images || []; renderThumbs();
   const when = new Date(d.at).toLocaleString(locale(L), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   if (d.review) { draft = d.review; showReview(); $('#commit-status').textContent = t('restoredReview', { when }) + $('#commit-status').textContent; }
@@ -227,7 +228,9 @@ $('#text').addEventListener('input', estimate);
 
 // ---------- fulfillment ----------
 const fulfillUI = () => { $('#fulfill-val').textContent = $('#fulfill-skip').checked ? '—' : `${$('#fulfill').value}/100`; $('#fulfill').disabled = $('#fulfill-skip').checked; };
-$('#fulfill').addEventListener('input', fulfillUI); $('#fulfill-skip').addEventListener('change', fulfillUI); fulfillUI();
+// Untouched slider + a day that already has a value → keep that value (pickFulfill). Reset after each commit/discard.
+const touchFulfill = () => { fulfillTouched = true; fulfillUI(); };
+$('#fulfill').addEventListener('input', touchFulfill); $('#fulfill-skip').addEventListener('change', touchFulfill); fulfillUI();
 for (const id of ['#text', '#date', '#fulfill', '#fulfill-skip', '#review-md']) $(id).addEventListener('input', persist);
 $('#fulfill-skip').addEventListener('change', persist);
 
@@ -285,11 +288,11 @@ $('#btn-compose').addEventListener('click', async () => {
       } catch {}
     }
     const dow = dayOfWeek(S.format, date);
-    const fulfill = $('#fulfill-skip').checked ? null : Number($('#fulfill').value);
+    const { fulfill, kept } = pickFulfill({ value: $('#fulfill').value, skip: $('#fulfill-skip').checked, touched: fulfillTouched, earlier: dayFulfill(kit ? earlier : existing?.text) });
     const userBlocks = [];
     images.forEach((im, i) => { userBlocks.push({ type: 'text', text: kit ? `Image ${i + 1} (placeholder {{IMG${i + 1}}}):` : `画像 ${i + 1}（プレースホルダ {{IMG${i + 1}}}）:` }); userBlocks.push({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.b64 } }); });
     userBlocks.push({ type: 'text', text: kit
-      ? `Date: ${date} (${dow})\nFulfillment: ${fulfill === null ? 'not given' : fulfill}\n\nThe owner's account of the day:\n${text || '(no text; record from the images)'}${earlier.length ? `\n\nEntries already committed for this day (immutable; write only what is new):\n${earlier.join('\n\n---\n\n')}` : ''}`
+      ? `Date: ${date} (${dow})\nFulfillment: ${fulfill !== null ? fulfill : kept !== null ? `not given (an earlier entry for this day already has ${kept}; write Fulfillment: —/100)` : 'not given'}\n\nThe owner's account of the day:\n${text || '(no text; record from the images)'}${earlier.length ? `\n\nEntries already committed for this day (immutable; write only what is new):\n${earlier.join('\n\n---\n\n')}` : ''}`
       : `日付: ${date} (${dow})\n充実度: ${fulfillValue(fulfill, existing?.text)}\n\n今日あったこと:\n${text || '（文章なし。画像から記録する）'}${existing ? `\n\n同日の既存ファイル（統合して書き直す）:\n${existing.text}` : ''}` });
     st.textContent = t('composing', { model: S.model });
     const meta = await callClaude({ system: systemPrompt({ known, extraRules: S.rules, format: S.format, spendCats: S.spendCats }), userBlocks });
@@ -302,7 +305,7 @@ $('#btn-compose').addEventListener('click', async () => {
       imageFiles.push({ path: f.path, b64: im.b64 });
       md = md.split(`{{IMG${i + 1}}}`).join(f.rel);
     });
-    draft = { date, markdown: md, meta, path, sha: existing?.sha || null, format: S.format, imageFiles };
+    draft = { date, markdown: md, meta, path, sha: existing?.sha || null, format: S.format, imageFiles, keptFulfill: kept };
     showReview(); persist();
   } catch (e) { if (offline()) hold('compose'); else st.textContent = t('failed', { e: e.message }); }
   finally { btn.disabled = false; }
@@ -316,7 +319,7 @@ function showReview() {
   $('#review-md').value = draft.markdown;
   const q = $('#review-questions'); const qs = (draft.meta.questions || []).filter(Boolean);
   q.classList.toggle('hidden', !qs.length); q.innerHTML = qs.length ? `${esc(t('questions'))}<ul>${qs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
-  $('#review-entities').innerHTML = (draft.meta.entities || []).map((e) => `<span class="${e.isNew ? 'new' : ''}">${esc(e.category)}: ${esc(e.name)}${e.isNew ? esc(t('isNew')) : ''}</span>`).join('') + (draft.meta.expenses_total ? `<span>${esc(t('spend', { v: money(draft.format, draft.meta.expenses_total) }))}</span>` : '');
+  $('#review-entities').innerHTML = (draft.meta.entities || []).map((e) => `<span class="${e.isNew ? 'new' : ''}">${esc(e.category)}: ${esc(e.name)}${e.isNew ? esc(t('isNew')) : ''}</span>`).join('') + (draft.keptFulfill != null ? `<span>${esc(t('keptFulfill', { v: draft.keptFulfill }))}</span>` : '') + (draft.meta.expenses_total ? `<span>${esc(t('spend', { v: money(draft.format, draft.meta.expenses_total) }))}</span>` : '');
   $('#commit-status').textContent = S.repo && S.gh ? t('target', { repo: S.repo, branch: S.branch }) : t('noGh');
   $('#btn-commit').disabled = !(S.repo && S.gh);
   $('#btn-download').textContent = navigator.canShare && matchMedia('(pointer: coarse)').matches ? t('share') : t('saveMd');
@@ -365,7 +368,7 @@ function markDone(msg) {
   S.days[draft.date] = Date.now(); save(); clearDraft();
   $('#done-summary').textContent = msg; renderStreak(); show('done');
 }
-const resetCapture = () => { waiting = null; $('#text').value = ''; images = []; renderThumbs(); draft = null; $('#compose-status').textContent = ''; show('capture'); };
+const resetCapture = () => { waiting = null; fulfillTouched = false; $('#text').value = ''; images = []; renderThumbs(); draft = null; $('#compose-status').textContent = ''; show('capture'); };
 $('#btn-again').addEventListener('click', resetCapture);
 $('#btn-discard').addEventListener('click', () => { if (confirm(t('discardConfirm'))) { clearDraft(); resetCapture(); $('#date').value = todayKey(); } });
 
