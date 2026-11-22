@@ -354,10 +354,15 @@ $('#btn-commit').addEventListener('click', async () => {
   try {
     // ai-diary: the marker tells diary-ingest what to pick up. kit: raw/ is immutable, so life-ingest finds entries without a [day] line in wiki/log.md.
     const raw = $('#review-md').value; const md = fmt(draft.format).marker && !md_has_marker(raw) ? `${raw}\n\n<!-- life-log-app: pending-stats -->\n` : raw.replace(/\s*$/, '\n');
+    // The entry was written from the file as it was at compose time (draft.sha). If the file changed since (another device,
+    // the ingest on the PC, a draft left overnight), committing would silently drop that change: stop before anything is
+    // written, like a rejected non-fast-forward push. Same text already there = our own commit whose reply was lost: go on.
+    st.textContent = t('committing');
+    const cur = await ghGetFile(draft.path); const same = !!cur && cur.text === md;
+    if (cur && !same && !fmt(draft.format).merge) throw new Error(t('exists', { path: draft.path }));
+    if (!same && (cur?.sha || null) !== (draft.sha || null)) throw new Error(t('changed', { path: draft.path }));
     for (const f of draft.imageFiles) { st.textContent = t('committingImg', { path: f.path }); const ex = await gh(`/repos/${S.repo}/contents/${encodeURI(f.path)}?ref=${S.branch}`); await ghPutFile(f.path, f.b64, `diary: ${draft.date} (image)`, ex?.sha); }
     st.textContent = t('committing');
-    const cur = await ghGetFile(draft.path); // re-read sha in case it changed
-    if (cur && !fmt(draft.format).merge) throw new Error(t('exists', { path: draft.path }));
     const r = await ghPutFile(draft.path, utf8b64(md), `${draft.format === 'kit' ? 'raw' : 'diary'}: ${draft.date}`, cur?.sha);
     S.pending = addPending(S.pending, draft.meta?.entities, draft.date); // markDone saves
     markDone(t('committed', { repo: S.repo, path: draft.path, sha: r.commit.sha.slice(0, 7) }));
