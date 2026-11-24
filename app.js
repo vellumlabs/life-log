@@ -321,7 +321,7 @@ function showReview() {
   q.classList.toggle('hidden', !qs.length); q.innerHTML = qs.length ? `${esc(t('questions'))}<ul>${qs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
   $('#review-entities').innerHTML = (draft.meta.entities || []).map((e) => `<span class="${e.isNew ? 'new' : ''}">${esc(e.category)}: ${esc(e.name)}${e.isNew ? esc(t('isNew')) : ''}</span>`).join('') + (draft.keptFulfill != null ? `<span>${esc(t('keptFulfill', { v: draft.keptFulfill }))}</span>` : '') + (draft.meta.expenses_total ? `<span>${esc(t('spend', { v: money(draft.format, draft.meta.expenses_total) }))}</span>` : '');
   $('#commit-status').textContent = S.repo && S.gh ? t('target', { repo: S.repo, branch: S.branch }) : t('noGh');
-  $('#btn-commit').disabled = !(S.repo && S.gh);
+  $('#btn-commit').disabled = !(S.repo && S.gh); $('#btn-recompose').classList.add('hidden');
   $('#btn-download').textContent = navigator.canShare && matchMedia('(pointer: coarse)').matches ? t('share') : t('saveMd');
   show('review');
 }
@@ -359,14 +359,21 @@ $('#btn-commit').addEventListener('click', async () => {
     // written, like a rejected non-fast-forward push. Same text already there = our own commit whose reply was lost: go on.
     st.textContent = t('committing');
     const cur = await ghGetFile(draft.path); const same = !!cur && cur.text === md;
-    if (cur && !same && !fmt(draft.format).merge) throw new Error(t('exists', { path: draft.path }));
-    if (!same && (cur?.sha || null) !== (draft.sha || null)) throw new Error(t('changed', { path: draft.path }));
+    const conflict = (k) => Object.assign(new Error(t(k, { path: draft.path })), { conflict: true });
+    if (cur && !same && !fmt(draft.format).merge) throw conflict('exists');
+    if (!same && (cur?.sha || null) !== (draft.sha || null)) throw conflict('changed');
     for (const f of draft.imageFiles) { st.textContent = t('committingImg', { path: f.path }); const ex = await gh(`/repos/${S.repo}/contents/${encodeURI(f.path)}?ref=${S.branch}`); await ghPutFile(f.path, f.b64, `diary: ${draft.date} (image)`, ex?.sha); }
     st.textContent = t('committing');
     const r = await ghPutFile(draft.path, utf8b64(md), `${draft.format === 'kit' ? 'raw' : 'diary'}: ${draft.date}`, cur?.sha);
     S.pending = addPending(S.pending, draft.meta?.entities, draft.date); // markDone saves
     markDone(t('committed', { repo: S.repo, path: draft.path, sha: r.commit.sha.slice(0, 7) }));
-  } catch (e) { if (offline()) hold('commit'); else st.textContent = t('failed', { e: e.message }); btn.disabled = false; }
+  } catch (e) { if (offline()) hold('commit'); else { st.textContent = t('failed', { e: e.message }); $('#btn-recompose').classList.toggle('hidden', !e.conflict); } btn.disabled = false; }
+});
+// Conflict → one tap instead of "back, then compose again". Not automatic: it is another paid Claude call, and it drops
+// edits made on this screen (the entry is rebuilt from the input against the current file), so ask only if there are edits.
+$('#btn-recompose').addEventListener('click', () => {
+  if ($('#review-md').value !== draft.markdown && !confirm(t('recomposeLoses'))) return;
+  $('#btn-recompose').classList.add('hidden'); waiting = null; show('capture'); $('#btn-compose').click();
 });
 const md_has_marker = (s) => s.includes('life-log-app: pending-stats');
 function markDone(msg) {
