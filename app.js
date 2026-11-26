@@ -117,6 +117,14 @@ async function gh(path, { token = S.gh, method = 'GET', body } = {}) {
   return r.json();
 }
 const utf8b64 = (s) => btoa(unescape(encodeURIComponent(s)));
+// Git blob id of base64 content, = the sha the Contents API reports. A PUT of identical content still makes an (empty)
+// commit, so a retry after a half-done commit would pile up no-op image commits: compare first and skip. null = can't tell.
+async function blobSha(b64) {
+  if (!crypto?.subtle) return null;
+  const body = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); const head = new TextEncoder().encode(`blob ${body.length}\0`);
+  const all = new Uint8Array(head.length + body.length); all.set(head); all.set(body, head.length);
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-1', all))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 const b64utf8 = (b) => decodeURIComponent(escape(atob(b.replace(/\n/g, ''))));
 async function ghGetFile(path) { const r = await gh(`/repos/${S.repo}/contents/${encodeURI(path)}?ref=${S.branch}`); return r ? { sha: r.sha, text: r.encoding === 'base64' ? b64utf8(r.content) : r.content } : null; }
 async function ghPutFile(path, b64, message, sha) { return gh(`/repos/${S.repo}/contents/${encodeURI(path)}`, { method: 'PUT', body: { message, content: b64, branch: S.branch, ...(sha ? { sha } : {}), committer: { name: 'Life Log', email: 'life-log@users.noreply.github.com' } } }); }
@@ -362,11 +370,17 @@ $('#btn-commit').addEventListener('click', async () => {
     const conflict = (k) => Object.assign(new Error(t(k, { path: draft.path })), { conflict: true });
     if (cur && !same && !fmt(draft.format).merge) throw conflict('exists');
     if (!same && (cur?.sha || null) !== (draft.sha || null)) throw conflict('changed');
-    for (const f of draft.imageFiles) { st.textContent = t('committingImg', { path: f.path }); const ex = await gh(`/repos/${S.repo}/contents/${encodeURI(f.path)}?ref=${S.branch}`); await ghPutFile(f.path, f.b64, `diary: ${draft.date} (image)`, ex?.sha); }
+    let wrote = 0;
+    for (const f of draft.imageFiles) {
+      st.textContent = t('committingImg', { path: f.path }); const ex = await gh(`/repos/${S.repo}/contents/${encodeURI(f.path)}?ref=${S.branch}`);
+      if (ex?.sha && ex.sha === await blobSha(f.b64)) continue; // already there from an earlier try
+      await ghPutFile(f.path, f.b64, `diary: ${draft.date} (image)`, ex?.sha); wrote++;
+    }
     st.textContent = t('committing');
-    const r = await ghPutFile(draft.path, utf8b64(md), `${draft.format === 'kit' ? 'raw' : 'diary'}: ${draft.date}`, cur?.sha);
     S.pending = addPending(S.pending, draft.meta?.entities, draft.date); // markDone saves
-    markDone(t('committed', { repo: S.repo, path: draft.path, sha: r.commit.sha.slice(0, 7) }));
+    if (same && !wrote) { markDone(t('alreadyCommitted', { repo: S.repo, path: draft.path })); return; }
+    const r = same ? null : await ghPutFile(draft.path, utf8b64(md), `${draft.format === 'kit' ? 'raw' : 'diary'}: ${draft.date}`, cur?.sha);
+    markDone(r ? t('committed', { repo: S.repo, path: draft.path, sha: r.commit.sha.slice(0, 7) }) : t('alreadyCommitted', { repo: S.repo, path: draft.path }));
   } catch (e) { if (offline()) hold('commit'); else { st.textContent = t('failed', { e: e.message }); $('#btn-recompose').classList.toggle('hidden', !e.conflict); } btn.disabled = false; }
 });
 // Conflict → one tap instead of "back, then compose again". Not automatic: it is another paid Claude call, and it drops
