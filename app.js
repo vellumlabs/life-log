@@ -1,7 +1,7 @@
 // Life Log — static PWA. Captures text / voice / images, asks Claude (BYOK, direct from the browser)
 // for an entry in the repo's format (ai-diary or LLM Wiki Kit life log, see format.js), and commits it to the user's GitHub repo (Contents API).
 import { systemPrompt, outputSchema } from './prompt.js';
-import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
+import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, restoreLinks, addMismatch, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
 import { joinSegments, rebase } from './voice.js';
 import { pickLang, tr, locale } from './i18n.js';
 import { fileDate, suggestDate } from './exif.js';
@@ -313,6 +313,17 @@ $('#btn-compose').addEventListener('click', async () => {
       imageFiles.push({ path: f.path, b64: im.b64 });
       md = md.split(`{{IMG${i + 1}}}`).join(f.rel);
     });
+    if (!kit) { // the review's spend figure is the file's 合計: line (a merge's model total was the new part only, Haiku 4.5)
+      const g = md.match(/^合計: ([\d,]+)円\s*$/m); if (g) meta.expenses_total = Number(g[1].replace(/,/g, ''));
+    }
+    if (!kit) { // the receipt check's arithmetic is code's (format.js addMismatch)
+      const m = addMismatch(md, meta.receipts);
+      if (m.added.length) { md = m.md; meta.questions = [...(meta.questions || []), t('mismatchAdded', { lines: m.added.join(' / ') })]; }
+    }
+    if (!kit) { // the morning's photos and receipts must survive the rewrite, and every new image is linked (format.js restoreLinks)
+      const r = restoreLinks(md, existing?.text || '', imageFiles.map((x) => `images/${x.path.split('/').pop()}`));
+      if (r.restored.length) { md = r.md; meta.questions = [...(meta.questions || []), t('linksRestored', { n: r.restored.length, names: r.restored.join(', ') })]; }
+    }
     draft = { date, markdown: md, meta, path, sha: existing?.sha || null, format: S.format, imageFiles, keptFulfill: kept };
     showReview(); persist();
   } catch (e) { if (offline()) hold('compose'); else st.textContent = t('failed', { e: e.message }); }

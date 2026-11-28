@@ -71,6 +71,77 @@ export function imageFile(f, date, info, i, entry = 1) {
 // (a second receipt from the same shop would otherwise overwrite the morning's on commit). taken = names already in use
 // (from the existing file's links, plus earlier picks in this batch); the next free -2, -3 … is used.
 export const linkedImages = (text) => new Set([...String(text || '').matchAll(/\(images\/([^)\s]+)\)/g)].map((m) => m[1]));
+
+// ai-diary: the arithmetic of the receipt check is done here, not by the model. The model reads each new receipt
+// (receipts: [{shop, lines: [{label, amount}] as printed, total}]); code decides what each line is and sums: items
+// and discounts (negative) count, 外税 counts, 小計・内税・お預り・お釣り do not. When the sum differs from the total
+// and the entry has no 不一致: line for it, one is added under the last 不一致:/合計: line. Haiku 4.5 read ¥680 right
+// but skipped the check 5/5 times once the day's file already had a 不一致: line; asked for the sum it copied the
+// total 2/4, asked for items + tax it invented a tax of 80 3/4 (2026-11-28 tests/merge2-ja.live.mjs).
+const NOT_ITEM = /小計|合計|計$|内税|内消費税|内\s*税|お預|預り|釣|対象|点数|^\(|^（/;
+export function receiptSum(lines) { // items, discounts and a printed 外税/消費税 line; null when nothing was read
+  let sum = 0; let n = 0;
+  for (const l of lines || []) {
+    const a = Number(l?.amount); if (!Number.isFinite(a)) return null;
+    if (NOT_ITEM.test(String(l?.label || '').trim())) continue;
+    sum += a; n++;
+  }
+  return n ? sum : null;
+}
+const yen = (n) => `${Math.round(Number(n)).toLocaleString('en-US')}円`;
+export function addMismatch(md, receipts = []) {
+  const added = [];
+  for (const r of receipts || []) {
+    const sum = receiptSum(r?.lines); if (sum === null || !Number.isFinite(Number(r.total))) continue;
+    if (Math.round(sum) === Math.round(r.total)) continue;
+    const have = (md.match(/^不一致: .*$/gm) || []).some((l) => l.includes(yen(r.total)) && l.includes(yen(sum)));
+    if (have) continue;
+    const line = `不一致: 明細の和 ${yen(sum)}、レシートの合計 ${yen(r.total)}（${r.shop || 'レシート'}）`;
+    const L = md.split('\n'); let at = -1;
+    L.forEach((l, i) => { if (/^不一致: /.test(l)) at = i; }); if (at < 0) at = L.findIndex((l) => /^合計: /.test(l));
+    if (at < 0) continue; // no spending table: nothing to attach it to (the question below still tells the owner)
+    L.splice(at + 1, 0, line); md = L.join('\n'); added.push(line);
+  }
+  return { md, added };
+}
+
+// ai-diary merge: the existing file's image links must survive the rewrite. Haiku 4.5 replaced the morning photo with
+// the evening one of the same description, and once renamed a morning receipt link to "-1.jpg" (a file that does not
+// exist), 2026-11-28 tests/merge2-ja.live.mjs. Put back every link the existing file had: a link the model invented
+// (not in the file, not one of this input's new images) of the same kind is renamed back; otherwise the old line is
+// re-added (photo → ## 写真, receipt → the 明細: line). The same for a new image the text does not link. Returns the
+// names put back so the app can say so.
+export function restoreLinks(md, existingText, newRels = []) {
+  const old = [...linkedImages(existingText)]; const now = linkedImages(md); const restored = [];
+  const fresh = new Set(newRels.map((r) => String(r).replace(/^images\//, '')));
+  const bogus = [...now].filter((n) => !old.includes(n) && !fresh.has(n));
+  const isR = (n) => n.includes('-レシート-');
+  // also this input's own images when the model left a placeholder out (the file would be committed but never linked)
+  for (const n of [...old.filter((x) => !now.has(x)), ...[...fresh].filter((x) => !now.has(x) && !old.includes(x))]) {
+    const bi = bogus.findIndex((b) => isR(b) === isR(n));
+    if (bi >= 0) { md = md.split(`(images/${bogus[bi]})`).join(`(images/${n})`); bogus.splice(bi, 1); restored.push(n); continue; }
+    const oldLine = String(existingText).split('\n').find((l) => l.includes(`(images/${n})`)) || '';
+    if (isR(n)) {
+      const link = (oldLine.match(new RegExp(`\\[[^\\]]*\\]\\(images/${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`)) || [`[レシート](images/${n})`])[0];
+      if (/^明細: .*$/m.test(md)) md = md.replace(/^明細: .*$/m, (l) => `${l} ${link}`);
+      else md = insertSection(md, '## 支出', `明細: ${link}`);
+    } else {
+      const line = /^!\[/.test(oldLine) ? oldLine.trim() : `![写真](images/${n})`;
+      md = insertSection(md, '## 写真', line);
+    }
+    restored.push(n);
+  }
+  return { md, restored };
+}
+// Append line at the end of the section (before the next ## heading or the app's marker); create the section if absent.
+function insertSection(md, heading, line) {
+  const L = md.replace(/\s*$/, '').split('\n'); const h = L.indexOf(heading);
+  const isEnd = (l) => /^## /.test(l) || l.startsWith('<!-- life-log-app');
+  if (h < 0) { let at = L.findIndex((l) => l.startsWith('<!-- life-log-app')); if (at < 0) at = L.length; L.splice(at, 0, ...(at && L[at - 1] !== '' ? [''] : []), heading, '', line, ...(at < L.length ? [''] : [])); return `${L.join('\n')}\n`; }
+  let e = h + 1; while (e < L.length && !isEnd(L[e])) e++;
+  let at = e; while (at > h + 1 && L[at - 1] === '') at--;
+  L.splice(at, 0, line); return `${L.join('\n')}\n`;
+}
 export function freeImageFile(f, date, info, i, entry = 1, taken = new Set()) {
   const base = imageFile(f, date, info, i, entry); let out = base;
   for (let k = 2; taken.has(out.path.split('/').pop()); k++) out = { path: base.path.replace(/\.jpg$/, `-${k}.jpg`), rel: base.rel.replace(/\.jpg$/, `-${k}.jpg`) };

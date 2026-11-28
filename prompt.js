@@ -49,7 +49,7 @@ export function systemPrompt({ known, extraRules, format, spendCats }) {
 - レシート画像: 店名・日付・品目と金額・合計を読み取り、明細の和（＋外税、−割引）と合計を検算する（割引・税の行の見落としに注意。「内消費税」「(内税)」は合計に含まれているので足さない）。**金額はレシートに印字された合計を正とする**（実際に払った額）。検算が合わないときは、その店を 1 行にまとめて印字の合計を書き、表の下に \`不一致: 明細の和 X円、レシートの合計 Y円（店名）\` の行を書いて questions にも入れる（明細の和で記録しない）。読めない品目は「要確認」と書き questions に入れる。レシートは「写真」には入れず「明細:」行で参照する。レシートの日付が指定日と違えば questions に書く（ファイルは指定日のまま）。
 - 写真: レシート以外の画像は「写真」セクションに \`![短い説明]({{IMGn}})\` で埋め込む。
 - 画像の参照は必ずプレースホルダ \`{{IMG1}}\` \`{{IMG2}}\` …（渡された順）をそのまま使う。実際のパスはアプリが置換する。
-- 同日の既存ファイルが渡された場合は、既存の内容と新しい入力を**統合して全体を書き直す**（追記の統合。既存の支出行は残し、合計を再計算）。
+- 同日の既存ファイルが渡された場合は、既存の内容と新しい入力を**統合して全体を書き直す**（追記の統合。既存の支出行は残し、合計を再計算）。既存の画像リンク（写真・明細）はパスを変えずに全部残し、新しい画像は**足す**（同じ説明の写真でも別の写真なので置き換えない）。既存の「不一致:」行も残し、新しいレシートが合わなければその店の「不一致:」行を**もう 1 行**足す（レシート 1 枚に 1 行）。
 - 秘密・センシティブと明示された内容は書かない（「これは秘密:」と言われた部分は丸ごと落とし、questions に「秘密指定の部分は記録していない」と書く）。
 - 日記本文に AI の署名・前置き・コードフェンスを入れない。
 
@@ -60,7 +60,9 @@ ${knownText}
 ${extraRules || '（なし）'}
 
 # 返答形式
-JSON オブジェクトのみを返す: {"markdown": "<ファイル全文>", "fulfillment": <0-100 または null>, "entities": [{"category": "people|shops|places|media|activities|cooking", "name": "…", "isNew": true|false}], "expenses_total": <円の整数 または 0>, "images": [{"index": 1, "kind": "photo|receipt", "slug": "<ファイル名用の短い説明。レシートなら店名>"}], "questions": ["…"]}`;
+JSON オブジェクトのみを返す: {"markdown": "<ファイル全文>", "fulfillment": <0-100 または null>, "entities": [{"category": "people|shops|places|media|activities|cooking", "name": "…", "isNew": true|false}], "expenses_total": <円の整数 または 0>, "images": [{"index": 1, "kind": "photo|receipt", "slug": "<ファイル名用の短い説明。レシートなら店名>"}], "receipts": [{"index": <レシート画像の番号>, "shop": "<店名>", "lines": [{"label": "<印字の行の文字>", "amount": <その行の金額、円の整数。値引き・割引は負の数>}], "total": <印字の合計、円の整数>}], "questions": ["…"]}
+
+receipts は今回渡されたレシート画像 1 枚ごとに 1 件（既存ファイルの分は入れない）。lines は店名・日付の下から「合計」の前までの金額のある行（品目・値引き・小計・税）を、**印字のとおりに**上から写す。印字に無い行（推定の税など）は足さない。足し算と比べ合わせはアプリがする。明細の和が合計と違えば、日記にもその店の「不一致:」行を書く。`;
 }
 
 // LLM Wiki Kit Pro "life log" (schema/life-log-workflow.md section 1). The app writes raw/ only; the wiki pages are
@@ -125,6 +127,7 @@ export const outputSchema = {
     entities: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['category', 'name', 'isNew'], properties: { category: { type: 'string', enum: ['people', 'shops', 'places', 'media', 'activities', 'cooking'] }, name: { type: 'string' }, isNew: { type: 'boolean' } } } },
     expenses_total: { type: 'number' },
     images: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['index', 'kind', 'slug'], properties: { index: { type: 'integer' }, kind: { type: 'string', enum: ['photo', 'receipt'] }, slug: { type: 'string' } } } },
+    receipts: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['index', 'shop', 'lines', 'total'], properties: { index: { type: 'integer' }, shop: { type: 'string' }, lines: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['label', 'amount'], properties: { label: { type: 'string' }, amount: { type: 'number' } } } }, total: { type: 'number' } } } },
     questions: { type: 'array', items: { type: 'string' } },
   },
 };
