@@ -94,10 +94,13 @@ export function addMismatch(md, receipts = []) {
   for (const r of receipts || []) {
     const sum = receiptSum(r?.lines); if (sum === null || !Number.isFinite(Number(r.total))) continue;
     if (Math.round(sum) === Math.round(r.total)) continue;
-    const have = (md.match(/^不一致: .*$/gm) || []).some((l) => l.includes(yen(r.total)) && l.includes(yen(sum)));
-    if (have) continue;
-    const line = `不一致: 明細の和 ${yen(sum)}、レシートの合計 ${yen(r.total)}（${r.shop || 'レシート'}）`;
-    const L = md.split('\n'); let at = -1;
+    // The model's own line for this receipt (same printed total, in any spacing — Haiku 4.5 wrote「1,125 円」, or the
+    // pre-tax 1,023 as the sum, 2026-11-30) is kept when its sum is code's, else rewritten to code's numbers.
+    const n = (s) => s.replace(/[\s,，]/g, ''); const line = `不一致: 明細の和 ${yen(sum)}、レシートの合計 ${yen(r.total)}（${r.shop || 'レシート'}）`;
+    const L = md.split('\n'); const mine = L.map((l, i) => (/^不一致: /.test(l) && n(l).includes(n(yen(r.total))) ? i : -1)).filter((i) => i >= 0);
+    if (mine.some((i) => n(L[i]).includes(n(yen(sum))))) continue;
+    if (mine.length) { L[mine[0]] = line; md = L.join('\n'); added.push(line); continue; }
+    let at = -1;
     L.forEach((l, i) => { if (/^不一致: /.test(l)) at = i; }); if (at < 0) at = L.findIndex((l) => /^合計: /.test(l));
     if (at < 0) continue; // no spending table: nothing to attach it to (the question below still tells the owner)
     L.splice(at + 1, 0, line); md = L.join('\n'); added.push(line);
@@ -169,6 +172,25 @@ export function pickFulfill({ value, skip, touched, earlier }) {
   if (skip) return { fulfill: null, kept: null };
   if (!touched && earlier !== null && earlier !== undefined) return { fulfill: null, kept: earlier };
   return { fulfill: Number(value), kept: null };
+}
+
+// ai-diary: the 充実度 line is the owner's number in one fixed form, so code writes it (Haiku 4.5 wrote 「充実度: 70」 without
+// /100 on receipt-ja 2/2, 2026-11-28). `want` = the value sent (slider, or the day's existing value); null = 記録しない.
+// Any whole line 充実度[:：] NN[/100|点] becomes `充実度: NN/100` (want wins over the model's number), extra copies are
+// dropped, and a missing line is put under the # heading when want is a number. A line the model wrote for a skipped
+// day (the owner said a number in the text) is kept in the fixed form. changed = the number was put in or replaced.
+export function fixFulfill(md, want) {
+  const re = /^[ \t]*充実度[ \t]*[:：][ \t]*(\d{1,3})[ \t]*(?:\/[ \t]*100|点)?[ \t]*$/;
+  const L = String(md || '').split('\n'); const at = L.findIndex((l) => re.test(l));
+  const w = want === null || want === undefined || want === '' ? null : Number(want);
+  if (at < 0) {
+    if (w === null) return { md, changed: false };
+    const h = L.findIndex((l) => /^# /.test(l)); if (h < 0) return { md, changed: false };
+    L.splice(h + 1, 0, '', `充実度: ${w}/100`, ...(L[h + 1] === '' ? [] : [''])); return { md: L.join('\n'), changed: true };
+  }
+  const had = Number(L[at].match(re)[1]); const v = w === null ? had : w;
+  const out = []; L.forEach((l, i) => { if (i === at) out.push(`充実度: ${v}/100`); else if (i > at && re.test(l)) { if (out[out.length - 1] === '' && L[i + 1] === '') out.pop(); } else out.push(l); });
+  return { md: out.join('\n'), changed: v !== had };
 }
 
 export const money = (f, v) => (f === 'kit' ? `$${Number(v).toFixed(2)}` : `${Math.round(v).toLocaleString('ja-JP')}円`);

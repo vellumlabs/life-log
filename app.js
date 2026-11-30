@@ -1,7 +1,7 @@
 // Life Log — static PWA. Captures text / voice / images, asks Claude (BYOK, direct from the browser)
 // for an entry in the repo's format (ai-diary or LLM Wiki Kit life log, see format.js), and commits it to the user's GitHub repo (Contents API).
 import { systemPrompt, outputSchema } from './prompt.js';
-import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, restoreLinks, addMismatch, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
+import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, restoreLinks, addMismatch, fixFulfill, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
 import { joinSegments, rebase } from './voice.js';
 import { pickLang, tr, locale } from './i18n.js';
 import { fileDate, suggestDate } from './exif.js';
@@ -315,6 +315,10 @@ $('#btn-compose').addEventListener('click', async () => {
     });
     if (!kit) { // the review's spend figure is the file's 合計: line (a merge's model total was the new part only, Haiku 4.5)
       const g = md.match(/^合計: ([\d,]+)円\s*$/m); if (g) meta.expenses_total = Number(g[1].replace(/,/g, ''));
+    }
+    if (!kit) { // the 充実度 line is the owner's number in the fixed form (format.js fixFulfill)
+      const want = fulfill !== null ? fulfill : dayFulfill(existing?.text); const f = fixFulfill(md, want);
+      md = f.md; if (f.changed) meta.questions = [...(meta.questions || []), t('fulfillFixed', { v: want })];
     }
     if (!kit) { // the receipt check's arithmetic is code's (format.js addMismatch)
       const m = addMismatch(md, meta.receipts);
