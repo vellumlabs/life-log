@@ -46,15 +46,22 @@ const idb = (mode, fn) => new Promise((res, rej) => {
 });
 let persistTimer = 0;
 let fulfillTouched = false; // see pickFulfill (format.js)
+let persistPending = null; // the debounced write, so leaving the app can run it at once
 function persist(delay) {
   clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => {
+  persistPending = () => {
+    persistPending = null;
     const d = { date: $('#date').value, text: $('#text').value, fulfill: $('#fulfill').value, skip: $('#fulfill-skip').checked, touched: fulfillTouched, images, review: draft && { ...draft, markdown: $('#view-review').classList.contains('hidden') ? draft.markdown : $('#review-md').value }, wait: waiting, at: Date.now() };
     const empty = !d.text.trim() && !images.length && !draft;
     idb('readwrite', (st) => (empty ? st.delete('draft') : st.put(d, 'draft'))).catch(() => {});
     $('#btn-discard').classList.toggle('hidden', empty);
-  }, typeof delay === 'number' ? delay : 300); // listeners pass an Event: debounce
+  };
+  persistTimer = setTimeout(persistPending, typeof delay === 'number' ? delay : 300); // listeners pass an Event: debounce
 }
+// Switching apps / closing the tab inside the 300 ms debounce would drop the last keystrokes (and a just-held intent): write now.
+function flushPersist() { if (persistPending) { clearTimeout(persistTimer); persistPending(); } }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPersist(); });
+window.addEventListener('pagehide', flushPersist);
 async function restore() {
   let d; try { d = await idb('readonly', (st) => st.get('draft')); } catch { return; }
   if (!d) return;
@@ -66,7 +73,7 @@ async function restore() {
   $('#btn-discard').classList.remove('hidden');
   if (d.wait && (d.wait === 'compose' || d.review)) { if (offline()) hold(d.wait); else resume(d.wait); }
 }
-function clearDraft() { clearTimeout(persistTimer); idb('readwrite', (st) => st.delete('draft')).catch(() => {}); $('#btn-discard').classList.add('hidden'); }
+function clearDraft() { clearTimeout(persistTimer); persistPending = null; idb('readwrite', (st) => st.delete('draft')).catch(() => {}); $('#btn-discard').classList.add('hidden'); }
 
 // ---------- settings ----------
 function openSettings() {
