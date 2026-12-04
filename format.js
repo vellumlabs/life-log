@@ -79,29 +79,43 @@ export const linkedImages = (text) => new Set([...String(text || '').matchAll(/\
 // but skipped the check 5/5 times once the day's file already had a 不一致: line; asked for the sum it copied the
 // total 2/4, asked for items + tax it invented a tax of 80 3/4 (2026-11-28 tests/merge2-ja.live.mjs).
 const NOT_ITEM = /小計|合計|計$|内税|内消費税|内\s*税|お預|預り|釣|対象|点数|^\(|^（/;
-export function receiptSum(lines) { // items, discounts and a printed 外税/消費税 line; null when nothing was read
+// kit (US receipts, Kit schema/life-log-workflow.md section 2: items sum to Subtotal, Subtotal + Tax = Total): items,
+// discounts (negative) and a printed Tax line count; Subtotal, Total, the payment, change, "incl. tax" and "you saved"
+// lines do not (2026-12-04).
+const NOT_ITEM_EN = /\bsub\s*-?\s*total|\btotal\b|\bamount\s+due\b|\bbalance\b|\bcash\b|\bchange\b|\btender|\bpaid\b|\bvisa\b|\bmaster\s*card\b|\bamex\b|\bdebit\b|\bcredit\b|\bincl|\bsaved\b|\bsavings\b|\bitems?\s+sold\b/i;
+export function receiptSum(lines) { // items, discounts and a printed 外税/消費税/Tax line; null when nothing was read
   let sum = 0; let n = 0;
   for (const l of lines || []) {
     const a = Number(l?.amount); if (!Number.isFinite(a)) return null;
-    if (NOT_ITEM.test(String(l?.label || '').trim())) continue;
+    const label = String(l?.label || '').trim();
+    if (NOT_ITEM.test(label) || NOT_ITEM_EN.test(label)) continue;
     sum += a; n++;
   }
-  return n ? sum : null;
+  return n ? Math.round(sum * 100) / 100 : null;
 }
 const yen = (n) => `${Math.round(Number(n)).toLocaleString('en-US')}円`;
-export function addMismatch(md, receipts = []) {
+const usd = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// f = 'ai-diary' (default) or 'kit'. kit writes the Kit's own wording `Mismatch: items sum to $X, receipt says $Y`
+// under the last Mismatch:/Total: line; each kit entry is its own file, so md holds only this input's receipts.
+export function addMismatch(md, receipts = [], f = 'ai-diary') {
+  const kit = f === 'kit'; const cur = kit ? usd : yen;
+  // kit: any line starting "Mismatch" counts as the model's (Haiku 4.5 wrote "Mismatch (Ridgeline Hardware): …" and
+  // "Mismatch: Ridgeline Hardware items sum to $19.73 plus tax $1.76 ($21.49), receipt shows $23.49.", 2026-12-04),
+  // and is rewritten to the Kit's exact wording unless it already is.
+  const head = kit ? /^Mismatch\b/ : /^不一致: /; const tot = kit ? /^Total: / : /^合計: /;
   const added = [];
   for (const r of receipts || []) {
     const sum = receiptSum(r?.lines); if (sum === null || !Number.isFinite(Number(r.total))) continue;
-    if (Math.round(sum) === Math.round(r.total)) continue;
+    if (Math.round(sum * 100) === Math.round(Number(r.total) * 100)) continue;
     // The model's own line for this receipt (same printed total, in any spacing — Haiku 4.5 wrote「1,125 円」, or the
     // pre-tax 1,023 as the sum, 2026-11-30) is kept when its sum is code's, else rewritten to code's numbers.
-    const n = (s) => s.replace(/[\s,，]/g, ''); const line = `不一致: 明細の和 ${yen(sum)}、レシートの合計 ${yen(r.total)}（${r.shop || 'レシート'}）`;
-    const L = md.split('\n'); const mine = L.map((l, i) => (/^不一致: /.test(l) && n(l).includes(n(yen(r.total))) ? i : -1)).filter((i) => i >= 0);
-    if (mine.some((i) => n(L[i]).includes(n(yen(sum))))) continue;
+    const n = (s) => s.replace(/[\s,，]/g, '');
+    const line = kit ? `Mismatch: items sum to ${usd(sum)}, receipt says ${usd(r.total)}` : `不一致: 明細の和 ${yen(sum)}、レシートの合計 ${yen(r.total)}（${r.shop || 'レシート'}）`;
+    const L = md.split('\n'); const mine = L.map((l, i) => (head.test(l) && n(l).includes(n(cur(r.total))) ? i : -1)).filter((i) => i >= 0);
+    if (mine.some((i) => (kit ? L[i].trim() === line : n(L[i]).includes(n(cur(sum)))))) continue;
     if (mine.length) { L[mine[0]] = line; md = L.join('\n'); added.push(line); continue; }
     let at = -1;
-    L.forEach((l, i) => { if (/^不一致: /.test(l)) at = i; }); if (at < 0) at = L.findIndex((l) => /^合計: /.test(l));
+    L.forEach((l, i) => { if (head.test(l)) at = i; }); if (at < 0) at = L.findIndex((l) => tot.test(l));
     if (at < 0) continue; // no spending table: nothing to attach it to (the question below still tells the owner)
     L.splice(at + 1, 0, line); md = L.join('\n'); added.push(line);
   }

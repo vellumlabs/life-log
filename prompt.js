@@ -114,7 +114,9 @@ ${knownText}
 ${extraRules || '(none)'}
 
 # Reply
-A JSON object only: {"markdown": "<whole file>", "fulfillment": <0-100 or null>, "entities": [{"category": "people|shops|places|media|activities|cooking", "name": "<slug>", "isNew": true|false}], "expenses_total": <dollars, e.g. 31.4, or 0>, "images": [{"index": 1, "kind": "photo|receipt", "slug": "<short ASCII description for the file name; the shop for a receipt>"}], "questions": ["…"]}`;
+A JSON object only: {"markdown": "<whole file>", "fulfillment": <0-100 or null>, "entities": [{"category": "people|shops|places|media|activities|cooking", "name": "<slug>", "isNew": true|false}], "expenses_total": <dollars, e.g. 31.4, or 0>, "images": [{"index": 1, "kind": "photo|receipt", "slug": "<short ASCII description for the file name; the shop for a receipt>"}], "receipts": [{"index": <the receipt image's number>, "shop": "<shop>", "lines": [{"label": "<the printed text of the line>", "amount": <its amount in dollars; discounts negative>}], "total": <the printed Total in dollars>}], "questions": ["…"]}
+
+receipts: one per receipt image given now. lines are the lines with an amount between the shop/date and the Total (items, discounts, Subtotal, Tax), copied **as printed**, top to bottom. Do not add lines that are not printed (no estimated tax). The app does the adding up and the comparison; when the items do not add up to the Total, still write the \`Mismatch:\` line.`;
 }
 
 export const outputSchema = {

@@ -327,9 +327,9 @@ $('#btn-compose').addEventListener('click', async () => {
       const want = fulfill !== null ? fulfill : dayFulfill(existing?.text); const f = fixFulfill(md, want);
       md = f.md; if (f.changed) meta.questions = [...(meta.questions || []), t('fulfillFixed', { v: want })];
     }
-    if (!kit) { // the receipt check's arithmetic is code's (format.js addMismatch)
-      const m = addMismatch(md, meta.receipts);
-      if (m.added.length) { md = m.md; meta.questions = [...(meta.questions || []), t('mismatchAdded', { lines: m.added.join(' / ') })]; }
+    { // the receipt check's arithmetic is code's, in both formats (format.js addMismatch)
+      const m = addMismatch(md, meta.receipts, S.format);
+      if (m.added.length) { md = m.md; meta.questions = [...(meta.questions || []), t('mismatchAdded', { tag: kit ? 'Mismatch:' : '不一致:', lines: m.added.join(' / ') })]; }
     }
     if (!kit) { // the morning's photos and receipts must survive the rewrite, and every new image is linked (format.js restoreLinks)
       const r = restoreLinks(md, existing?.text || '', imageFiles.map((x) => `images/${x.path.split('/').pop()}`));
