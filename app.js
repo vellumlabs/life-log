@@ -1,7 +1,7 @@
 // Life Log — static PWA. Captures text / voice / images, asks Claude (BYOK, direct from the browser)
 // for an entry in the repo's format (ai-diary or LLM Wiki Kit life log, see format.js), and commits it to the user's GitHub repo (Contents API).
 import { systemPrompt, outputSchema } from './prompt.js';
-import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, restoreLinks, addMismatch, fixFulfill, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
+import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, restoreLinks, kitLinks, addMismatch, fixFulfill, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
 import { joinSegments, rebase } from './voice.js';
 import { pickLang, tr, locale } from './i18n.js';
 import { fileDate, suggestDate } from './exif.js';
@@ -317,7 +317,7 @@ $('#btn-compose').addEventListener('click', async () => {
     images.forEach((im, i) => {
       const info = (meta.images || []).find((x) => x.index === i + 1) || { kind: 'photo' };
       const f = freeImageFile(S.format, date, info, i, entryNo(path), taken);
-      imageFiles.push({ path: f.path, b64: im.b64 });
+      imageFiles.push({ path: f.path, b64: im.b64, rel: f.rel, receipt: info.kind === 'receipt' });
       md = md.split(`{{IMG${i + 1}}}`).join(f.rel);
     });
     if (!kit) { // the review's spend figure is the file's 合計: line (a merge's model total was the new part only, Haiku 4.5)
@@ -335,6 +335,11 @@ $('#btn-compose').addEventListener('click', async () => {
       const r = restoreLinks(md, existing?.text || '', imageFiles.map((x) => `images/${x.path.split('/').pop()}`));
       if (r.restored.length) { md = r.md; meta.questions = [...(meta.questions || []), t('linksRestored', { n: r.restored.length, names: r.restored.join(', ') })]; }
     }
+    if (kit) { // every new image is linked: a receipt by its own Receipt: line, a photo under ## Photos (format.js kitLinks)
+      const r = kitLinks(md, imageFiles);
+      if (r.restored.length) { md = r.md; meta.questions = [...(meta.questions || []), t('linksRestored', { n: r.restored.length, names: r.restored.join(', ') })]; }
+    }
+    imageFiles.forEach((x) => { delete x.rel; delete x.receipt; });
     draft = { date, markdown: md, meta, path, sha: existing?.sha || null, format: S.format, imageFiles, keptFulfill: kept };
     showReview(); persist();
   } catch (e) { if (offline()) hold('compose'); else st.textContent = t('failed', { e: e.message }); }

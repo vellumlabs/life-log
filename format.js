@@ -150,6 +150,34 @@ export function restoreLinks(md, existingText, newRels = []) {
   }
   return { md, restored };
 }
+// kit: each entry is its own file, so only this input's images can go missing. Haiku 4.5 left the {{IMG}} off a
+// receipt's Receipt: line 1/2 (2026-12-04 tests/receipt.live.mjs) — the .jpg would be committed but the entry would not
+// link its transcription. fresh = [{rel, receipt}] from imageFile. A link the model invented of the same kind (a
+// receipts/ .md or images/ path that is not this input's, or a placeholder number that was not given) is renamed;
+// otherwise a receipt gets its own `Receipt: [receipt](rel)` line under the last Receipt:/Mismatch/Total: line (Kit's
+// life-check.py reads one link per Receipt: line), a photo a line at the end of ## Photos. A split line is not reported.
+export function kitLinks(md, fresh = []) {
+  // one link per Receipt: line: Haiku 4.5 put both receipts on one line, "Receipt: [receipt 1](…), [receipt 2](…)"
+  // (1/4, 2026-12-06), and life-check.py would check only the first
+  md = md.split('\n').flatMap((l) => { if (!/^Receipt: /.test(l)) return [l]; const ls = l.match(/\[[^\]]*\]\([^)\s]+\)/g) || []; return ls.length > 1 ? ls.map((x) => `Receipt: ${x}`) : [l]; }).join('\n');
+  const restored = []; const has = (rel) => md.includes(`](${rel})`);
+  const want = new Set(fresh.map((x) => x.rel));
+  const links = [...md.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]);
+  const bogus = [...new Set(links.filter((l) => !want.has(l) && (/^\.\.\/\.\.\/receipts\//.test(l) || /^images\//.test(l) || /^\{\{IMG\d+\}\}$/.test(l))))];
+  const kindOf = (l) => (/^\{\{IMG/.test(l) ? null : /receipts\//.test(l));
+  for (const x of fresh) {
+    if (has(x.rel)) continue;
+    const bi = bogus.findIndex((b) => kindOf(b) === null || kindOf(b) === !!x.receipt);
+    if (bi >= 0) { md = md.split(`](${bogus[bi]})`).join(`](${x.rel})`); bogus.splice(bi, 1); restored.push(x.rel.split('/').pop()); continue; }
+    if (x.receipt) {
+      const L = md.split('\n'); let at = -1;
+      for (const re of [/^Receipt: /, /^Mismatch\b/, /^Total: /]) { if (at < 0) L.forEach((l, i) => { if (re.test(l)) at = i; }); }
+      if (at >= 0) { L.splice(at + 1, 0, `Receipt: [receipt](${x.rel})`); md = L.join('\n'); } else md = insertSection(md, '## Spending', `Receipt: [receipt](${x.rel})`);
+    } else md = insertSection(md, '## Photos', `![photo](${x.rel})`);
+    restored.push(x.rel.split('/').pop());
+  }
+  return { md, restored };
+}
 // Append line at the end of the section (before the next ## heading or the app's marker); create the section if absent.
 function insertSection(md, heading, line) {
   const L = md.replace(/\s*$/, '').split('\n'); const h = L.indexOf(heading);
