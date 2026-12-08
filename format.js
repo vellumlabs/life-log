@@ -159,7 +159,7 @@ export function restoreLinks(md, existingText, newRels = []) {
 export function kitLinks(md, fresh = []) {
   // one link per Receipt: line: Haiku 4.5 put both receipts on one line, "Receipt: [receipt 1](…), [receipt 2](…)"
   // (1/4, 2026-12-06), and life-check.py would check only the first
-  md = md.split('\n').flatMap((l) => { if (!/^Receipt: /.test(l)) return [l]; const ls = l.match(/\[[^\]]*\]\([^)\s]+\)/g) || []; return ls.length > 1 ? ls.map((x) => `Receipt: ${x}`) : [l]; }).join('\n');
+  md = md.split('\n').flatMap((l) => { if (!/^Receipts?: /i.test(l)) return [l]; const ls = l.match(/\[[^\]]*\]\([^)\s]+\)/g) || []; return ls.length > 1 ? ls.map((x) => `Receipt: ${x}`) : [l]; }).join('\n');
   const restored = []; const has = (rel) => md.includes(`](${rel})`);
   const want = new Set(fresh.map((x) => x.rel));
   const links = [...md.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]);
@@ -177,6 +177,58 @@ export function kitLinks(md, fresh = []) {
     restored.push(x.rel.split('/').pop());
   }
   return { md, restored };
+}
+// kit: what a -2 (-3 …) file must be, done by code (2026-12-08 tests/receipt-kit2.live.mjs, Haiku 4.5 ×4 on a
+// same-day second entry with a receipt: the heading dropped 1/4, the Fulfillment line dropped 2/4, and once the whole
+// morning entry copied in — its rows (Total $78.06 instead of $49.01), its Mismatch and its receipt on one
+// "Receipts: […], […]" line). life-check.py reads the first line as "# YYYY-MM-DD (Dow)" and needs a Fulfillment line
+// and Total = the rows; /life-rollup would count the copied rows twice.
+//   - heading: the right one on the first line (a wrong or misplaced one is removed)
+//   - Fulfillment: the owner's number, or —/100 when none was given this time; one line, under the heading
+//   - lines copied verbatim from the day's earlier entries (table rows, Receipt:/Mismatch lines, sentences) are dropped
+//     and returned, so the app can say so (an identical row the owner really bought twice is restored in the editor)
+//   - Total: the sum of the rows left
+export function kitEntry(md, { date, dow, fulfill = null, earlier = [] } = {}) {
+  const want = `# ${date} (${dow})`;
+  let L = String(md).replace(/\r/g, '').split('\n').flatMap((l) => { // "Receipts: [a](x), [b](y)" → one Receipt: line per link
+    if (!/^Receipts?:\s/i.test(l)) return [l]; const ls = l.match(/\[[^\]]*\]\([^)\s]+\)/g) || []; return ls.length ? ls.map((x) => `Receipt: ${x}`) : [l];
+  });
+  L = L.filter((l) => !/^# \S/.test(l) && !/^Fulfillment\s*:/i.test(l));
+  const seen = new Set(); const links = new Set();
+  for (const e of earlier || []) for (const l of String(e).replace(/\r/g, '').split('\n')) { const t = l.trim(); if (t) seen.add(t); for (const m of t.matchAll(/\]\(([^)\s]+)\)/g)) if (/receipts\//.test(m[1])) links.add(m[1]); }
+  const earlierText = (earlier || []).join('\n');
+  const keep = (t) => !t || /^#/.test(t) || /^\|[\s|:-]*$/.test(t) || /^\|\s*Shop\s*\|/i.test(t) || /^Total:/.test(t);
+  const dropped = [];
+  L = L.filter((l) => {
+    const t = l.trim(); if (keep(t)) return true;
+    const rl = /^Receipt:/.test(t) && t.match(/\]\(([^)\s]+)\)/);
+    if (seen.has(t) || (rl && links.has(rl[1]))) { dropped.push(t); return false; }
+    return true;
+  }).map((l) => { // a sentence copied verbatim into a new paragraph ("Oat latte at … on the way. Evening bouldering …")
+    if (/^[|!<]|^(Receipt|Mismatch|Total):|^#/.test(l.trim()) || !l.trim()) return l;
+    const ss = l.split(/(?<=[.!?])\s+/); const kept = ss.filter((x) => !(x.length >= 20 && earlierText.includes(x)));
+    if (kept.length === ss.length) return l; ss.filter((x) => !kept.includes(x)).forEach((x) => dropped.push(x)); return kept.join(' ');
+  });
+  const rows = L.filter((l) => /^\|/.test(l) && /\$-?[\d,]+\.\d\d\s*\|\s*$/.test(l));
+  const sum = Math.round(rows.reduce((a, l) => { const m = l.match(/(-?)\$(-?)([\d,]+\.\d\d)\s*\|\s*$/); return a + (m[1] || m[2] ? -1 : 1) * Number(m[3].replace(/,/g, '')); }, 0) * 100) / 100;
+  const ti = L.findIndex((l) => /^Total:/.test(l));
+  if (ti >= 0) L[ti] = `Total: ${money('kit', sum)}`;
+  while (L.length && L[0].trim() === '') L.shift();
+  const out = [want, '', `Fulfillment: ${fulfill === null || fulfill === undefined || fulfill === '' ? '—' : Number(fulfill)}/100`, '', ...L].join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s*$/, '\n');
+  return { md: out, dropped, total: rows.length ? sum : 0, changed: out !== String(md) };
+}
+// entities the model linked but did not list: Haiku 4.5 returned entities: [] for a -2 entry that linked three known
+// pages (2/4, 2026-12-08), so a new slug would miss the pending list and the next input would not know it. Read them
+// from the links; a slug not in known (which already holds the pending ones) is new.
+export function linkedEntities(f, md, entities = [], known = {}) {
+  const out = (entities || []).filter((e) => e && CATS.includes(e.category) && e.name); const added = [];
+  const re = f === 'kit' ? /\]\(\.\.\/\.\.\/\.\.\/wiki\/([a-z]+)\/([^)\s/]+)\.md\)/g : /\]\(\.\.\/\.\.\/stats\/([a-z]+)\/([^)\s/]+)\.md\)/g;
+  for (const [, c, raw] of String(md).matchAll(re)) {
+    if (!CATS.includes(c)) continue; let name = raw; try { name = decodeURIComponent(raw); } catch {}
+    if (out.some((e) => e.category === c && e.name === name)) continue;
+    const e = { category: c, name, isNew: !(known[c] || []).some((k) => knownSlug(k) === name) }; out.push(e); added.push(e);
+  }
+  return { entities: out, added };
 }
 // Append line at the end of the section (before the next ## heading or the app's marker); create the section if absent.
 function insertSection(md, heading, line) {

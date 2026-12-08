@@ -1,7 +1,7 @@
 // Life Log — static PWA. Captures text / voice / images, asks Claude (BYOK, direct from the browser)
 // for an entry in the repo's format (ai-diary or LLM Wiki Kit life log, see format.js), and commits it to the user's GitHub repo (Contents API).
 import { systemPrompt, outputSchema } from './prompt.js';
-import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, restoreLinks, kitLinks, addMismatch, fixFulfill, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
+import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, restoreLinks, kitLinks, kitEntry, linkedEntities, addMismatch, fixFulfill, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
 import { joinSegments, rebase } from './voice.js';
 import { pickLang, tr, locale } from './i18n.js';
 import { fileDate, suggestDate } from './exif.js';
@@ -327,6 +327,10 @@ $('#btn-compose').addEventListener('click', async () => {
       const want = fulfill !== null ? fulfill : dayFulfill(existing?.text); const f = fixFulfill(md, want);
       md = f.md; if (f.changed) meta.questions = [...(meta.questions || []), t('fulfillFixed', { v: want })];
     }
+    if (kit) { // heading, Fulfillment, nothing copied from the earlier entries, Total = rows (format.js kitEntry)
+      const k = kitEntry(md, { date, dow, fulfill, earlier }); md = k.md; meta.expenses_total = k.total;
+      if (k.dropped.length) meta.questions = [...(meta.questions || []), t('earlierDropped', { n: k.dropped.length, lines: k.dropped.join(' / ') })];
+    }
     { // the receipt check's arithmetic is code's, in both formats (format.js addMismatch)
       const m = addMismatch(md, meta.receipts, S.format);
       if (m.added.length) { md = m.md; meta.questions = [...(meta.questions || []), t('mismatchAdded', { tag: kit ? 'Mismatch:' : '不一致:', lines: m.added.join(' / ') })]; }
@@ -335,6 +339,7 @@ $('#btn-compose').addEventListener('click', async () => {
       const r = restoreLinks(md, existing?.text || '', imageFiles.map((x) => `images/${x.path.split('/').pop()}`));
       if (r.restored.length) { md = r.md; meta.questions = [...(meta.questions || []), t('linksRestored', { n: r.restored.length, names: r.restored.join(', ') })]; }
     }
+    meta.entities = linkedEntities(S.format, md, meta.entities, known).entities; // pages linked but not listed (format.js)
     if (kit) { // every new image is linked: a receipt by its own Receipt: line, a photo under ## Photos (format.js kitLinks)
       const r = kitLinks(md, imageFiles);
       if (r.restored.length) { md = r.md; meta.questions = [...(meta.questions || []), t('linksRestored', { n: r.restored.length, names: r.restored.join(', ') })]; }
