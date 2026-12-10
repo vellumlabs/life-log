@@ -114,9 +114,9 @@ ${knownText}
 ${extraRules || '(none)'}
 
 # Reply
-A JSON object only: {"markdown": "<whole file>", "fulfillment": <0-100 or null>, "entities": [{"category": "people|shops|places|media|activities|cooking", "name": "<slug>", "isNew": true|false}], "expenses_total": <dollars, e.g. 31.4, or 0>, "images": [{"index": 1, "kind": "photo|receipt", "slug": "<short ASCII description for the file name; the shop for a receipt>"}], "receipts": [{"index": <the receipt image's number>, "shop": "<shop>", "lines": [{"label": "<the printed text of the line>", "amount": <its amount in dollars; discounts negative>}], "total": <the printed Total in dollars>}], "questions": ["…"]}
+A JSON object only: {"markdown": "<whole file>", "fulfillment": <0-100 or null>, "entities": [{"category": "people|shops|places|media|activities|cooking", "name": "<slug>", "isNew": true|false}], "expenses_total": <dollars, e.g. 31.4, or 0>, "images": [{"index": 1, "kind": "photo|receipt", "slug": "<short ASCII description for the file name; the shop for a receipt>"}], "receipts": [{"index": <the receipt image's number>, "shop": "<shop>", "lines": [{"label": "<the printed text of the line>", "amount": <its amount in dollars; discounts negative>}], "tax": <the printed Tax in dollars, or null when none is printed>, "total": <the printed Total in dollars>}], "questions": ["…"]}
 
-receipts: one per receipt image given now. lines are the lines with an amount between the shop/date and the Total (items, discounts, Subtotal, Tax), copied **as printed**, top to bottom. Do not add lines that are not printed (no estimated tax). The app does the adding up and the comparison; when the items do not add up to the Total, still write the \`Mismatch:\` line.`;
+receipts: one per receipt image given now. lines are the lines with an amount between the shop/date and the Total (items, discounts, Subtotal, Tax), copied **as printed**, top to bottom — the Tax line too. tax repeats the printed Tax amount (null when the receipt prints none). Do not add lines that are not printed (no estimated tax). The app does the adding up and the comparison; when the items do not add up to the Total, still write the \`Mismatch:\` line.`;
 }
 
 export const outputSchema = {
@@ -129,7 +129,7 @@ export const outputSchema = {
     entities: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['category', 'name', 'isNew'], properties: { category: { type: 'string', enum: ['people', 'shops', 'places', 'media', 'activities', 'cooking'] }, name: { type: 'string' }, isNew: { type: 'boolean' } } } },
     expenses_total: { type: 'number' },
     images: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['index', 'kind', 'slug'], properties: { index: { type: 'integer' }, kind: { type: 'string', enum: ['photo', 'receipt'] }, slug: { type: 'string' } } } },
-    receipts: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['index', 'shop', 'lines', 'total'], properties: { index: { type: 'integer' }, shop: { type: 'string' }, lines: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['label', 'amount'], properties: { label: { type: 'string' }, amount: { type: 'number' } } } }, total: { type: 'number' } } } },
+    receipts: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['index', 'shop', 'lines', 'total'], properties: { index: { type: 'integer' }, shop: { type: 'string' }, tax: { type: ['number', 'null'] }, lines: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['label', 'amount'], properties: { label: { type: 'string' }, amount: { type: 'number' } } } }, total: { type: 'number' } } } },
     questions: { type: 'array', items: { type: 'string' } },
   },
 };

@@ -83,14 +83,21 @@ const NOT_ITEM = /小計|合計|計$|内税|内消費税|内\s*税|お預|預り
 // discounts (negative) and a printed Tax line count; Subtotal, Total, the payment, change, "incl. tax" and "you saved"
 // lines do not (2026-12-04).
 const NOT_ITEM_EN = /\bsub\s*-?\s*total|\btotal\b|\bamount\s+due\b|\bbalance\b|\bcash\b|\bchange\b|\btender|\bpaid\b|\bvisa\b|\bmaster\s*card\b|\bamex\b|\bdebit\b|\bcredit\b|\bincl|\bsaved\b|\bsavings\b|\bitems?\s+sold\b/i;
-export function receiptSum(lines) { // items, discounts and a printed 外税/消費税/Tax line; null when nothing was read
-  let sum = 0; let n = 0;
+// tax (kit, 2026-12-10): the printed Tax amount the model also returns on its own. Haiku 4.5 left the TAX line out of
+// lines 1/8 (tests/receipt-kit2.live.mjs, 2026-12-08), so the sum came out as the Subtotal and the Mismatch said $26.74
+// instead of $29.01. When no counted line is a tax line, the separate tax is added; when one is, it is not (no double).
+const TAX_LINE = /\btax\b|消費税|外税/i;
+export function receiptSum(lines, tax = null) { // items, discounts and a printed 外税/消費税/Tax line; null when nothing was read
+  let sum = 0; let n = 0; let taxed = false;
   for (const l of lines || []) {
     const a = Number(l?.amount); if (!Number.isFinite(a)) return null;
     const label = String(l?.label || '').trim();
     if (NOT_ITEM.test(label) || NOT_ITEM_EN.test(label)) continue;
+    if (TAX_LINE.test(label)) taxed = true;
     sum += a; n++;
   }
+  const t = tax === null || tax === undefined || tax === '' ? NaN : Number(tax);
+  if (n && !taxed && Number.isFinite(t) && t > 0) sum += t;
   return n ? Math.round(sum * 100) / 100 : null;
 }
 const yen = (n) => `${Math.round(Number(n)).toLocaleString('en-US')}円`;
@@ -105,7 +112,7 @@ export function addMismatch(md, receipts = [], f = 'ai-diary') {
   const head = kit ? /^Mismatch\b/ : /^不一致: /; const tot = kit ? /^Total: / : /^合計: /;
   const added = [];
   for (const r of receipts || []) {
-    const sum = receiptSum(r?.lines); if (sum === null || !Number.isFinite(Number(r.total))) continue;
+    const sum = receiptSum(r?.lines, kit ? r?.tax : null); if (sum === null || !Number.isFinite(Number(r.total))) continue;
     if (Math.round(sum * 100) === Math.round(Number(r.total) * 100)) continue;
     // The model's own line for this receipt (same printed total, in any spacing — Haiku 4.5 wrote「1,125 円」, or the
     // pre-tax 1,023 as the sum, 2026-11-30) is kept when its sum is code's, else rewritten to code's numbers.
