@@ -426,9 +426,23 @@ function markDone(msg) {
   S.days[draft.date] = Date.now(); save(); clearDraft();
   $('#done-summary').textContent = msg; renderStreak(); show('done');
 }
-const resetCapture = () => { waiting = null; fulfillTouched = false; $('#text').value = ''; images = []; renderThumbs(); draft = null; $('#compose-status').textContent = ''; show('capture'); };
-$('#btn-again').addEventListener('click', resetCapture);
-$('#btn-discard').addEventListener('click', () => { if (confirm(t('discardConfirm'))) { clearDraft(); resetCapture(); $('#date').value = todayKey(); } });
+// the score starts where a fresh open starts (70, scored): yesterday's 60 or "no score" must not carry into today untouched (week e2e)
+const resetCapture = () => { waiting = null; fulfillTouched = false; $('#fulfill').value = 70; $('#fulfill-skip').checked = false; fulfillUI(); $('#text').value = ''; images = []; renderThumbs(); draft = null; $('#compose-status').textContent = ''; show('capture'); };
+$('#btn-again').addEventListener('click', () => { resetCapture(); rollDay(); });
+$('#btn-discard').addEventListener('click', () => { if (confirm(t('discardConfirm'))) { clearDraft(); resetCapture(); setToday(); } });
+// A home-screen app is resumed, not reloaded (iOS keeps it alive for days): the date the app filled in itself and the
+// streak must follow the calendar, or tonight's entry is written to yesterday's file (2026-12-12, week e2e). Only an
+// empty capture with an untouched date moves: text typed before midnight keeps the day it was typed for.
+let autoDate = '';
+function setToday() { autoDate = todayKey(); $('#date').value = autoDate; }
+function rollDay() {
+  const now = todayKey();
+  if (autoDate && autoDate !== now && $('#date').value === autoDate && !$('#text').value.trim() && !images.length && !draft && !waiting && !$('#view-capture').classList.contains('hidden')) { setToday(); dateHint(); }
+  renderStreak();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') rollDay(); });
+window.addEventListener('pageshow', (e) => { if (e.persisted) rollDay(); });
+window.addEventListener('focus', rollDay);
 
 function renderStreak() {
   const keys = Object.keys(S.days).sort(); let cur = 0, prev = null;
@@ -439,7 +453,7 @@ function renderStreak() {
 }
 
 // ---------- init ----------
-$('#date').value = todayKey();
+setToday();
 applyLang();
 restore();
 if (!S.key && !MOCK) setTimeout(openSettings, 300);

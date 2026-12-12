@@ -216,6 +216,9 @@ export function kitEntry(md, { date, dow, fulfill = null, earlier = [] } = {}) {
     const ss = l.split(/(?<=[.!?])\s+/); const kept = ss.filter((x) => !(x.length >= 20 && earlierText.includes(x)));
     if (kept.length === ss.length) return l; ss.filter((x) => !kept.includes(x)).forEach((x) => dropped.push(x)); return kept.join(' ');
   });
+  // an amount without cents ("$22", "$4.5") is the Kit's "$22.00": Haiku 4.5 wrote `| … | $22 |` and the row fell out of
+  // Total ("Total: $0.00", life-check.py failed after /life-ingest; week e2e 2026-12-12)
+  L = L.map((l) => (/^\|/.test(l) ? l.replace(/(\|\s*)(-?)\$(-?)([\d,]+)(?:\.(\d))?(\s*\|\s*)$/, (_, a, s1, s2, n, d, b) => `${a}${s1}$${s2}${n}.${d ? d + '0' : '00'}${b}`) : l));
   const rows = L.filter((l) => /^\|/.test(l) && /\$-?[\d,]+\.\d\d\s*\|\s*$/.test(l));
   const sum = Math.round(rows.reduce((a, l) => { const m = l.match(/(-?)\$(-?)([\d,]+\.\d\d)\s*\|\s*$/); return a + (m[1] || m[2] ? -1 : 1) * Number(m[3].replace(/,/g, '')); }, 0) * 100) / 100;
   const ti = L.findIndex((l) => /^Total:/.test(l));
