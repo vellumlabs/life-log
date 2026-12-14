@@ -298,3 +298,19 @@ export function fixFulfill(md, want) {
 }
 
 export const money = (f, v) => (f === 'kit' ? `$${Number(v).toFixed(2)}` : `${Math.round(v).toLocaleString('ja-JP')}円`);
+
+// ai-diary: the 支出 table's カテゴリ cell is a link to stats/finance/<カテゴリ>.md (prompt.js example). Haiku 4.5 wrote a
+// bare `外食` in 1 of 7 days of the week e2e (2026-12-14) — the other days linked it. A bare cell that is one of the nine
+// categories becomes the link; anything else is left as written (not guessed).
+export const SPEND_CATS = ['食費', '外食', '日用品', '趣味・娯楽', '交通', '旅行', '医療・健康', 'ペット', 'その他'];
+export function catLinks(md) {
+  const L = String(md || '').split('\n'); const fixed = []; let inSpend = false;
+  for (let i = 0; i < L.length; i++) {
+    if (/^## /.test(L[i])) { inSpend = /^## 支出\s*$/.test(L[i]); continue; }
+    if (!inSpend || !/^\|/.test(L[i]) || /^\|\s*:?-/.test(L[i])) continue;
+    const cells = L[i].split('|'); if (cells.length < 6) continue; // | 店 | 品目 | カテゴリ | 金額 |
+    const c = cells[3].trim(); if (!SPEND_CATS.includes(c)) continue;
+    cells[3] = ` [${c}](../../stats/finance/${c}.md) `; L[i] = cells.join('|'); fixed.push(c);
+  }
+  return { md: L.join('\n'), fixed };
+}
