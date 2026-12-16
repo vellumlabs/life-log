@@ -26,5 +26,6 @@ Life Log (a static PWA: voice, text or receipt photos → Claude → a diary ent
 
 ## Notes
 
+- Model: run it with your usual Claude Code model (Sonnet/Opus class). In our test week across a month change (2026-12-16), Opus 5.5 ingested 8 entries and wrote both month summaries in 161 s; Haiku 4.5 ingested them but skipped the month summaries in 2 of 2 runs and made pages for generic names ("the mall").
 - Install: copy this file to `.claude/skills/life-ingest/SKILL.md` in your life-log repository and commit it (the Kit's hook warns about uncommitted files). Nothing to configure in the app beyond choosing the format.
 - The app never writes `wiki/` and never edits an existing file under `raw/` (a second input for the same day becomes `-2.md`).
