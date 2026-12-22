@@ -314,3 +314,20 @@ export function catLinks(md) {
   }
   return { md: L.join('\n'), fixed };
 }
+
+// ai-diary: the 支出 table's 店 cell is the payee, so it may link a shop or a named place only. A link to an activity (or
+// any other category) becomes its plain text, an empty cell 「—」. Seen when no shop was named: 「ボルダリング、1 日券
+// 1,800円」 → [ボルダリング](../../stats/activities/…) 2 of 3 runs (2026-12-14). Common nouns linked as new shops pages
+// (「ピザ屋」) are the prompt's job: code cannot tell them from a real name.
+export function shopCells(md) {
+  const L = String(md || '').split('\n'); const fixed = []; let inSpend = false;
+  for (let i = 0; i < L.length; i++) {
+    if (/^## /.test(L[i])) { inSpend = /^## 支出\s*$/.test(L[i]); continue; }
+    if (!inSpend || !/^\|/.test(L[i]) || /^\|\s*:?-/.test(L[i])) continue;
+    const cells = L[i].split('|'); if (cells.length < 6 || cells[1].trim() === '店') continue; // | 店 | 品目 | カテゴリ | 金額 |
+    const c = cells[1].trim(); const to = c === '' ? '—' : c.replace(/\[([^\]]+)\]\(\.\.\/\.\.\/stats\/(?!shops\/|places\/)[^)]*\)/g, '$1');
+    if (to === c) continue;
+    cells[1] = ` ${to} `; L[i] = cells.join('|'); fixed.push(to);
+  }
+  return { md: L.join('\n'), fixed };
+}

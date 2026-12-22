@@ -1,7 +1,7 @@
 // Life Log — static PWA. Captures text / voice / images, asks Claude (BYOK, direct from the browser)
 // for an entry in the repo's format (ai-diary or LLM Wiki Kit life log, see format.js), and commits it to the user's GitHub repo (Contents API).
 import { systemPrompt, outputSchema } from './prompt.js';
-import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, restoreLinks, kitLinks, kitEntry, linkedEntities, addMismatch, fixFulfill, catLinks, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
+import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseKnown, parseAliases, withAliases, knownSlug, addPending, prunePending, withPending, parseSpendCats, imageFile, freeImageFile, linkedImages, restoreLinks, kitLinks, kitEntry, linkedEntities, addMismatch, fixFulfill, catLinks, shopCells, fulfillValue, dayFulfill, pickFulfill, money } from './format.js';
 import { joinSegments, rebase } from './voice.js';
 import { pickLang, tr, locale } from './i18n.js';
 import { fileDate, suggestDate } from './exif.js';
@@ -328,6 +328,7 @@ $('#btn-compose').addEventListener('click', async () => {
       md = f.md; if (f.changed) meta.questions = [...(meta.questions || []), t('fulfillFixed', { v: want })];
     }
     if (!kit) md = catLinks(md).md; // a bare カテゴリ cell becomes its stats/finance link (format.js catLinks)
+    if (!kit) md = shopCells(md).md; // the 店 cell links a shop or a place, never an activity (format.js shopCells)
     if (kit) { // heading, Fulfillment, nothing copied from the earlier entries, Total = rows (format.js kitEntry)
       const k = kitEntry(md, { date, dow, fulfill, earlier }); md = k.md; meta.expenses_total = k.total;
       if (k.dropped.length) meta.questions = [...(meta.questions || []), t('earlierDropped', { n: k.dropped.length, lines: k.dropped.join(' / ') })];
