@@ -5,6 +5,7 @@ import { fmt, CATS, ALIAS_CATS, diaryPath, entryNo, indexPath, dayOfWeek, parseK
 import { joinSegments, rebase } from './voice.js';
 import { pickLang, tr, locale } from './i18n.js';
 import { fileDate, suggestDate } from './exif.js';
+import { DEFAULT_MODEL, MODELS, imageTokens, usd, readReply } from './models.js';
 
 const $ = (s) => document.querySelector(s);
 const LS = 'life-log:v1';
@@ -12,7 +13,7 @@ const load = () => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } 
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(S)); } catch {} };
 // First run in an English browser defaults to the Kit (English) format; saved settings always win.
 const FIRST_FORMAT = localStorage.getItem(LS) === null && pickLang('auto', navigator.languages || [navigator.language]) === 'en' ? 'kit' : 'ai-diary';
-const S = Object.assign({ key: '', model: 'claude-opus-5-5', repo: '', branch: 'main', gh: '', rules: '', format: FIRST_FORMAT, lang: 'auto', spendCats: null, known: null, knownAt: 0, pending: [], days: {} }, load());
+const S = Object.assign({ key: '', model: DEFAULT_MODEL, repo: '', branch: 'main', gh: '', rules: '', format: FIRST_FORMAT, lang: 'auto', spendCats: null, known: null, knownAt: 0, pending: [], days: {} }, load());
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const MOCK = new URLSearchParams(location.search).has('mock');
 
@@ -76,8 +77,16 @@ async function restore() {
 function clearDraft() { clearTimeout(persistTimer); persistPending = null; idb('readwrite', (st) => st.delete('draft')).catch(() => {}); $('#btn-discard').classList.add('hidden'); }
 
 // ---------- settings ----------
+// A saved older model is not in the list: add it, so that opening and saving ⚙ never changes (or empties) the choice.
+function fillModel() {
+  const el = $('#s-model');
+  if (![...el.options].some((o) => o.value === S.model)) el.add(new Option(t('mSaved', { model: S.model }), S.model));
+  el.value = S.model; modelNote();
+}
+function modelNote() { const m = $('#s-model').value, n = MODELS[m]?.newer; $('#model-note').textContent = n ? t('mNewer', { model: n }) : m === 'claude-opus-5-6' ? t('mRetention') : ''; }
+$('#s-model').addEventListener('change', modelNote);
 function openSettings() {
-  $('#s-key').value = S.key; $('#s-model').value = S.model; $('#s-repo').value = S.repo; $('#s-branch').value = S.branch; $('#s-gh').value = S.gh; $('#s-rules').value = S.rules; $('#s-format').value = S.format; $('#s-lang').value = S.lang;
+  $('#s-key').value = S.key; fillModel(); $('#s-repo').value = S.repo; $('#s-branch').value = S.branch; $('#s-gh').value = S.gh; $('#s-rules').value = S.rules; $('#s-format').value = S.format; $('#s-lang').value = S.lang;
   $('#settings-status').textContent = ''; $('#known-status').textContent = knownSummary();
   $('#dlg-settings').showModal();
 }
@@ -106,7 +115,7 @@ $('#form-settings').addEventListener('submit', () => {
   S.format = $('#s-format').value; S.lang = $('#s-lang').value;
   S.key = $('#s-key').value.trim(); S.model = $('#s-model').value; S.repo = $('#s-repo').value.trim(); S.branch = $('#s-branch').value.trim() || 'main'; S.gh = $('#s-gh').value.trim(); S.rules = $('#s-rules').value.trim();
   if (repoChanged) { S.known = null; S.knownAt = 0; S.spendCats = null; S.pending = []; }
-  save(); applyLang();
+  save(); applyLang(); estimate();
 });
 $('#btn-test-gh').addEventListener('click', async () => {
   const st = $('#settings-status'); st.textContent = t('checking');
@@ -221,23 +230,20 @@ $('#btn-mic').addEventListener('click', () => {
 });
 
 // ---------- cost estimate (shown before sending; rough, no API call) ----------
-// $/MTok (input, output). Text ≈ 1.2 tokens/char for Japanese; images ≈ w×h/750 tokens
-// (Haiku downsizes to ~1.15MP ≈ 1,600 tokens). Output = JSON entry + adaptive thinking, given as a range.
-const PRICE = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-4-5': [1, 5] };
+// Prices and image tokens: models.js. Text ≈ 1.2 tokens/char for Japanese. Output = JSON entry + adaptive thinking, given as a range.
 const YEN = 150;
 function estimate() {
   const el = $('#cost-est'); if (!el) return;
-  const [pin, pout] = PRICE[S.model] || PRICE['claude-opus-5-5'];
   const sys = systemPrompt({ known: S.known, extraRules: S.rules, format: S.format, spendCats: S.spendCats }).length;
   const txt = $('#text').value.length;
-  const img = images.reduce((a, im) => { const px = (im.w || 1600) * (im.h || 1200); return a + Math.round((S.model === 'claude-haiku-4-5' ? Math.min(px, 1.15e6) : px) / 750); }, 0);
+  const img = images.reduce((a, im) => a + imageTokens(S.model, im.w || 1600, im.h || 1200), 0);
   const tin = Math.round((sys + txt) * 1.2) + img + 200;
   const lo = 1500 + Math.round(txt * 1.2), hi = 4000 + Math.round(txt * 2.4);
-  const usd = (o) => (tin * pin + o * pout) / 1e6;
+  const cLo = usd(S.model, tin, lo), cHi = usd(S.model, tin, hi);
   const photos = images.length ? t('costPhotos', { n: images.length }) : '', model = S.model, tok = tin.toLocaleString(locale(L));
-  if (L === 'en') { const f = (d) => (d < 0.01 ? t('costLess1') : t('costAbout', { n: d.toFixed(3) })); el.textContent = t('cost', { lo: f(usd(lo)), hi: f(usd(hi)), model, tin: tok, photos }); return; }
+  if (L === 'en') { const f = (d) => (d < 0.01 ? t('costLess1') : t('costAbout', { n: d.toFixed(3) })); el.textContent = t(f(cLo) === f(cHi) ? 'costOne' : 'cost', { lo: f(cLo), hi: f(cHi), model, tin: tok, photos }); return; }
   const f = (d) => (d * YEN < 1 ? t('costLess1') : t('costAbout', { n: Math.round(d * YEN) }));
-  el.textContent = t('cost', { lo: f(usd(lo)), hi: f(usd(hi)).replace('約', ''), ulo: usd(lo).toFixed(3), uhi: usd(hi).toFixed(3), model, tin: tok, photos, yen: YEN });
+  el.textContent = t(f(cLo) === f(cHi) ? 'costOne' : 'cost', { lo: f(cLo), hi: f(cHi).replace('約', ''), ulo: cLo.toFixed(3), uhi: cHi.toFixed(3), model, tin: tok, photos, yen: YEN });
 }
 $('#text').addEventListener('input', estimate);
 
@@ -265,13 +271,11 @@ window.addEventListener('offline', () => { if (!waiting) { const v = $('#view-re
 async function callClaude({ system, userBlocks }) {
   if (MOCK) return mockResponse();
   if (!S.key) throw new Error(t('needKey'));
-  const body = { model: S.model, max_tokens: 8000, system, messages: [{ role: 'user', content: userBlocks }], output_config: { format: { type: 'json_schema', schema: outputSchema } } };
+  const body = { model: S.model, max_tokens: 16000, system, messages: [{ role: 'user', content: userBlocks }], output_config: { format: { type: 'json_schema', schema: outputSchema } } };
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': S.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`Claude ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const m = await r.json();
-  if (m.stop_reason === 'refusal') throw new Error(t('refusal'));
-  const text = m.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  try { return JSON.parse(text); } catch { const i = text.indexOf('{'), j = text.lastIndexOf('}'); return JSON.parse(text.slice(i, j + 1)); }
+  try { return readReply(m); } catch (e) { throw e.key ? new Error(t(e.key)) : e; }
 }
 function mockResponse() {
   const d = $('#date').value; const dow = dayOfWeek(S.format, d);
