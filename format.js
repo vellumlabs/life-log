@@ -26,6 +26,8 @@ export const parseAliases = (text) => { const m = String(text || '').match(/^-\s
 // 'slug (one line)' + ['Mom', 'Ellen'] → 'slug (one line; also called: Mom, Ellen)'
 export const withAliases = (entry, aliases) => (!aliases?.length ? entry : /\)$/.test(entry) ? `${entry.slice(0, -1)}; also called: ${aliases.join(', ')})` : `${entry} (also called: ${aliases.join(', ')})`);
 export const knownSlug = (entry) => String(entry).split(' (')[0];
+// Is the name in the list? kit entries are 'slug (one line)'; an ai-diary name may itself hold ' (' (「東京 (駅)」).
+export const isKnown = (list, name) => (list || []).some((k) => k === name || knownSlug(k) === name);
 // Names written in committed entries whose pages don't exist yet (the ingest writes pages later). Kept on the device so the
 // next entry reuses the same slug instead of inventing another; dropped once the index has the slug, or after 14 days.
 export const PENDING_DAYS = 14;
@@ -37,12 +39,12 @@ export function addPending(pending, entities, date, now = Date.now()) {
   }
   return out;
 }
-export const prunePending = (pending, known, now = Date.now()) => (pending || []).filter((p) => now - p.at < PENDING_DAYS * 864e5 && !(known?.[p.category] || []).some((k) => knownSlug(k) === p.name));
+export const prunePending = (pending, known, now = Date.now()) => (pending || []).filter((p) => now - p.at < PENDING_DAYS * 864e5 && !isKnown(known?.[p.category], p.name));
 export function withPending(f, known, pending) {
   const out = Object.fromEntries(Object.entries(known || {}).map(([c, v]) => [c, v.slice()]));
   for (const p of pending || []) {
     const v = (out[p.category] ||= []);
-    if (v.some((k) => knownSlug(k) === p.name)) continue;
+    if (isKnown(v, p.name)) continue;
     v.push(f === 'kit' ? `${p.name} (new on ${p.date}; page not written yet)` : p.name);
   }
   return out;
@@ -230,15 +232,23 @@ export function kitEntry(md, { date, dow, fulfill = null, earlier = [] } = {}) {
 // entities the model linked but did not list: Haiku 4.5 returned entities: [] for a -2 entry that linked three known
 // pages (2/4, 2026-12-08), so a new slug would miss the pending list and the next input would not know it. Read them
 // from the links; a slug not in known (which already holds the pending ones) is new.
+// isNew is also the list's call, not the model's: Haiku 5.5 returned a listed shop with isNew: true (receipt-ja 1/5,
+// 2026-12-24), so the review said 「（新規）」 and the name went to the pending list. In known → false. Linked and not in
+// known → true (a new slug reported as known would never reach the pending list). Neither → the model's word stands: an
+// unlinked name may be a nickname (「サイゼ」), which must not become a pending page name.
 export function linkedEntities(f, md, entities = [], known = {}) {
-  const out = (entities || []).filter((e) => e && CATS.includes(e.category) && e.name); const added = [];
+  const out = (entities || []).filter((e) => e && CATS.includes(e.category) && e.name).map((e) => ({ ...e })); const added = [], fixed = [], linked = new Set();
   const re = f === 'kit' ? /\]\(\.\.\/\.\.\/\.\.\/wiki\/([a-z]+)\/([^)\s/]+)\.md\)/g : /\]\(\.\.\/\.\.\/stats\/([a-z]+)\/([^)\s/]+)\.md\)/g;
   for (const [, c, raw] of String(md).matchAll(re)) {
     if (!CATS.includes(c)) continue; let name = raw; try { name = decodeURIComponent(raw); } catch {}
-    if (out.some((e) => e.category === c && e.name === name)) continue;
-    const e = { category: c, name, isNew: !(known[c] || []).some((k) => knownSlug(k) === name) }; out.push(e); added.push(e);
+    linked.add(`${c}/${name}`); if (out.some((e) => e.category === c && e.name === name)) continue;
+    const e = { category: c, name, isNew: !isKnown(known[c], name) }; out.push(e); added.push(e);
   }
-  return { entities: out, added };
+  for (const e of out) {
+    const want = isKnown(known[e.category], e.name) ? false : linked.has(`${e.category}/${e.name}`) ? true : e.isNew;
+    if (want !== e.isNew) { e.isNew = want; fixed.push(`${e.category}/${e.name}`); }
+  }
+  return { entities: out, added, fixed };
 }
 // Append line at the end of the section (before the next ## heading or the app's marker); create the section if absent.
 function insertSection(md, heading, line) {

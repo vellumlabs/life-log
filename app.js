@@ -345,7 +345,7 @@ $('#btn-compose').addEventListener('click', async () => {
       const r = restoreLinks(md, existing?.text || '', imageFiles.map((x) => `images/${x.path.split('/').pop()}`));
       if (r.restored.length) { md = r.md; meta.questions = [...(meta.questions || []), t('linksRestored', { n: r.restored.length, names: r.restored.join(', ') })]; }
     }
-    meta.entities = linkedEntities(S.format, md, meta.entities, known).entities; // pages linked but not listed (format.js)
+    meta.entities = linkedEntities(S.format, md, meta.entities, known).entities; // pages linked but not listed; isNew by the known list (format.js)
     if (kit) { // every new image is linked: a receipt by its own Receipt: line, a photo under ## Photos (format.js kitLinks)
       const r = kitLinks(md, imageFiles);
       if (r.restored.length) { md = r.md; meta.questions = [...(meta.questions || []), t('linksRestored', { n: r.restored.length, names: r.restored.join(', ') })]; }
