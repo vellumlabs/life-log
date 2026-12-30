@@ -329,13 +329,18 @@ export function catLinks(md) {
 // any other category) becomes its plain text, an empty cell 「—」. Seen when no shop was named: 「ボルダリング、1 日券
 // 1,800円」 → [ボルダリング](../../stats/activities/…) 2 of 3 runs (2026-12-14). Common nouns linked as new shops pages
 // (「ピザ屋」) are the prompt's job: code cannot tell them from a real name.
-export function shopCells(md) {
-  const L = String(md || '').split('\n'); const fixed = []; let inSpend = false;
+// Kit (f = 'kit', 2026-12-30): the same for `## Spending` | Shop | Item | Category | Amount | and ../../../wiki/ links,
+// plus a note the model put after a common noun ("Mall (name not given)", Haiku 5.5 shop.live 1/3) is dropped.
+export function shopCells(md, f = 'ai-diary') {
+  const kit = f === 'kit'; const L = String(md || '').split('\n'); const fixed = []; let inSpend = false;
+  const head = kit ? /^## Spending\s*$/ : /^## 支出\s*$/; const title = kit ? 'Shop' : '店';
+  const other = kit ? /\[([^\]]+)\]\(\.\.\/\.\.\/\.\.\/wiki\/(?!shops\/|places\/)[^)]*\)/g : /\[([^\]]+)\]\(\.\.\/\.\.\/stats\/(?!shops\/|places\/)[^)]*\)/g;
   for (let i = 0; i < L.length; i++) {
-    if (/^## /.test(L[i])) { inSpend = /^## 支出\s*$/.test(L[i]); continue; }
+    if (/^## /.test(L[i])) { inSpend = head.test(L[i]); continue; }
     if (!inSpend || !/^\|/.test(L[i]) || /^\|\s*:?-/.test(L[i])) continue;
-    const cells = L[i].split('|'); if (cells.length < 6 || cells[1].trim() === '店') continue; // | 店 | 品目 | カテゴリ | 金額 |
-    const c = cells[1].trim(); const to = c === '' ? '—' : c.replace(/\[([^\]]+)\]\(\.\.\/\.\.\/stats\/(?!shops\/|places\/)[^)]*\)/g, '$1');
+    const cells = L[i].split('|'); if (cells.length < 6 || cells[1].trim() === title) continue; // | 店 | 品目 | カテゴリ | 金額 |
+    const c = cells[1].trim(); let to = c === '' ? '—' : c.replace(other, '$1');
+    if (kit) to = to.replace(/\s*\((?:name |shop |store )?(?:not given|unknown|unnamed|no name)\)\s*$/i, '') || '—';
     if (to === c) continue;
     cells[1] = ` ${to} `; L[i] = cells.join('|'); fixed.push(to);
   }

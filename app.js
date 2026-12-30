@@ -332,7 +332,7 @@ $('#btn-compose').addEventListener('click', async () => {
       md = f.md; if (f.changed) meta.questions = [...(meta.questions || []), t('fulfillFixed', { v: want })];
     }
     if (!kit) md = catLinks(md).md; // a bare カテゴリ cell becomes its stats/finance link (format.js catLinks)
-    if (!kit) md = shopCells(md).md; // the 店 cell links a shop or a place, never an activity (format.js shopCells)
+    md = shopCells(md, S.format).md; // the 店/Shop cell links a shop or a place, never an activity (format.js shopCells)
     if (kit) { // heading, Fulfillment, nothing copied from the earlier entries, Total = rows (format.js kitEntry)
       const k = kitEntry(md, { date, dow, fulfill, earlier }); md = k.md; meta.expenses_total = k.total;
       if (k.dropped.length) meta.questions = [...(meta.questions || []), t('earlierDropped', { n: k.dropped.length, lines: k.dropped.join(' / ') })];
